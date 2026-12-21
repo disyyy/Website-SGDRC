@@ -1,0 +1,73 @@
+import { verifikasiUser } from '@/lib/auth';
+import { writeFile } from 'fs/promises';
+import { join } from 'path';
+
+// Fungsi proses pendaftaran
+export async function POST(req) {
+  try {
+    const { decoded, db, error } = await verifikasiUser(req);
+    if (error) return error;
+
+    const userId = decoded.id;
+
+    // Verifikasi user masih ada di database
+    const [userExist] = await db.query('SELECT id FROM users WHERE id = ?', [userId]);
+    if (userExist.length === 0) {
+      return new Response(JSON.stringify({ pesan: "Akun tidak ditemukan" }), { status: 401 });
+    }
+
+    const formData = await req.formData();
+
+    // Ambil data
+    const data = {
+      user_id: userId,
+      lomba_id: formData.get('lomba_id'),
+      nama_tim: formData.get('namaTim'),
+      nama_peserta1: formData.get('peserta1'),
+      nama_peserta2: formData.get('peserta2'),
+      nama_peserta3: formData.get('peserta3'),
+      asal_instansi: formData.get('asalInstansi'),
+      jenjang: formData.get('jenjang'),
+      whatsapp: formData.get('whatsapp'),
+    };
+
+    // File upload handling
+    const fileKeys = ['kartuSiswa', 'ikutiInstagram', 'ikutiInstagramRobotika', 'ikutiTiktok', 'buktiBayar'];
+    const paths = {};
+
+    // Simpan file ke database
+    for (const key of fileKeys) {
+      const file = formData.get(key);
+      if (file && typeof file !== 'string') {
+        const bytes = await file.arrayBuffer();
+        const buffer = Buffer.from(bytes);
+        const fileName = `${Date.now()}-${key}-${file.name.replace(/\s+/g, '_')}`;
+        const relativePath = `/uploads/pendaftaran/${fileName}`;
+        const fullPath = join(process.cwd(), 'public', relativePath);
+        await writeFile(fullPath, buffer);
+        paths[key] = relativePath;
+      }
+    }
+
+    // Simpan data pendaftaran ke database
+    await db.query(
+      `INSERT INTO pendaftaran (
+        user_id, lomba_id, nama_tim, nama_peserta1, nama_peserta2, nama_peserta3, 
+        asal_instansi, jenjang, whatsapp, 
+        file_kartu_siswa, file_follow_ig, file_follow_ig_robotika, file_follow_tiktok, file_bukti_bayar
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        data.user_id, data.lomba_id, data.nama_tim, data.nama_peserta1, data.nama_peserta2, data.nama_peserta3,
+        data.asal_instansi, data.jenjang, data.whatsapp,
+        paths.kartuSiswa, paths.ikutiInstagram, paths.ikutiInstagramRobotika, paths.ikutiTiktok, paths.buktiBayar
+      ]
+    );
+
+    // Respons sukses
+    return new Response(JSON.stringify({ pesan: "Pendaftaran berhasil!" }), { status: 201 });
+
+  } catch (error) {
+    console.error("Error Pendaftaran:", error);
+    return new Response(JSON.stringify({ pesan: "Gagal memproses pendaftaran" }), { status: 500 });
+  }
+}
